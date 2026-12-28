@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Notes">
+<title>Notes</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--fg:#000;--dim:#8e8e93;--y:#d9a300;--card:#f2f2f7}
+@media(prefers-color-scheme:dark){:root{--bg:#000;--fg:#fff;--card:#1c1c1e;--y:#ffd60a}}
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;background:var(--bg);color:var(--fg);font:17px -apple-system,sans-serif;overflow:hidden}
+body{display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header{display:flex;justify-content:space-between;padding:12px 16px}
+button{background:none;border:0;color:var(--y);font:inherit}
+#date{text-align:center;color:var(--dim);font-size:13px;padding:4px}
+textarea{flex:1;width:100%;border:0;outline:0;resize:none;background:none;color:inherit;font:inherit;line-height:1.4;padding:8px 20px;caret-color:var(--y)}
+body.live textarea{pointer-events:none;-webkit-user-select:none;user-select:none}
+body.live{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+footer{display:flex;justify-content:flex-end;padding:8px 20px;font-size:24px}
+#settings{position:fixed;inset:0;background:var(--card);padding:calc(env(safe-area-inset-top) + 20px) 20px;display:none}
+#settings label{display:block;margin:24px 0 8px}
+#settings input{width:100%;font:inherit;padding:10px;border-radius:10px;border:0;background:var(--bg);color:var(--fg)}
+</style>
+</head>
+<body>
+<header><button id="back">‹ Notes</button><button id="done">Done</button></header>
+<div id="date"></div>
+<textarea id="note" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+<footer><button id="new" aria-label="New note">✎</button></footer>
+
+<div id="settings">
+  <button id="close">Close settings</button>
+  <label for="word">Force word</label>
+  <input id="word" autocomplete="off" autocorrect="off">
+  <label for="angle">Turn needed to switch: <b id="val"></b>°</label>
+  <input id="angle" type="range" min="30" max="140" step="5">
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const note=$('note'),word=$('word'),angle=$('angle');
+const load=(k,d)=>{try{return localStorage.getItem(k)||d}catch(e){return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+
+word.value=load('word','Elephant');
+angle.value=load('angle','70');
+$('val').textContent=angle.value;
+word.oninput=()=>save('word',word.value);
+angle.oninput=()=>{save('angle',angle.value);$('val').textContent=angle.value};
+$('date').textContent=new Date().toLocaleString('en-GB',{day:'numeric',month:'long',year:'numeric',hour:'numeric',minute:'2-digit'});
+
+let live=false,typed='',base=null,armedAt=0,swapped=false,timer;
+
+// Two directions fixed to the phone: out of the screen, and out of the top edge
+function vectors(e){
+  const r=Math.PI/180,a=e.alpha*r,b=e.beta*r,g=e.gamma*r;
+  const {sin:s,cos:c}=Math;
+  return [
+    [c(a)*s(g)+s(a)*s(b)*c(g), s(a)*s(g)-c(a)*s(b)*c(g), c(b)*c(g)],
+    [-c(b)*s(a), c(a)*c(b), s(b)]
+  ];
+}
+const between=(u,v)=>Math.acos(Math.max(-1,Math.min(1,u[0]*v[0]+u[1]*v[1]+u[2]*v[2])))*180/Math.PI;
+
+function onTurn(e){
+  if(!live||e.alpha===null||Date.now()-armedAt<600)return;
+  const now=vectors(e);
+  if(!base){base=now;return}
+  const turn=Math.max(between(base[0],now[0]),between(base[1],now[1]));
+  const limit=+angle.value;
+  // Switch past the limit, switch back only well inside it, so it never flickers
+  if(!swapped&&turn>limit){swapped=true;note.value=forced()}
+  else if(swapped&&turn<limit*0.6){swapped=false;note.value=typed}
+}
+
+// Match the spectator's capitalisation
+function forced(){
+  const w=word.value.trim(),t=typed.trim();
+  if(!w)return typed;
+  if(t.length>1&&t===t.toUpperCase()&&t!==t.toLowerCase())return w.toUpperCase();
+  if(t&&t[0]===t[0].toLowerCase())return w.toLowerCase();
+  return w[0].toUpperCase()+w.slice(1);
+}
+
+$('done').onclick=async()=>{
+  if(live||!note.value.trim())return;
+  note.blur();
+  const D=window.DeviceOrientationEvent;
+  if(!D)return alert('No motion sensor available.');
+  if(D.requestPermission){
+    try{if(await D.requestPermission()!=='granted')return alert('Allow motion access to continue.')}
+    catch(e){return alert('Motion access needs HTTPS.')}
+  }
+  typed=note.value;base=null;swapped=false;live=true;armedAt=Date.now();
+  note.readOnly=true;
+  document.body.classList.add('live');
+  $('done').style.visibility='hidden';
+  addEventListener('deviceorientation',onTurn);
+};
+
+// Secret stop: hold anywhere for 1 second. Whatever is showing stays.
+function stop(){
+  live=false;
+  removeEventListener('deviceorientation',onTurn);
+  note.readOnly=false;
+  document.body.classList.remove('live');
+  $('done').style.visibility='';
+}
+document.addEventListener('touchstart',()=>{clearTimeout(timer);if(live)timer=setTimeout(stop,1000)},{passive:true});
+['touchend','touchcancel'].forEach(n=>document.addEventListener(n,()=>clearTimeout(timer)));
+document.addEventListener('contextmenu',e=>{if(live)e.preventDefault()});
+
+$('new').onclick=()=>{if(!live){note.value='';note.focus()}};
+$('back').onclick=()=>{if(!live)$('settings').style.display='block'};
+$('close').onclick=()=>$('settings').style.display='none';
+</script>
+</body>
+</html>
